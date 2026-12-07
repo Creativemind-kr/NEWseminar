@@ -958,6 +958,10 @@ function showApp() {
   const chip = document.getElementById('role-chip');
   chip.textContent = (userName ? userName + ' · ' : '') + (role === 'admin' ? '관리자' : '선생님');
   chip.className = `role-chip ${role}`;
+  // 통계는 관리자만
+  const statsBtn = document.querySelector('.nav-btn[data-tab="stats"]');
+  if (statsBtn) statsBtn.style.display = role === 'admin' ? '' : 'none';
+  if (role !== 'admin' && activeTab === 'stats') switchTab('submit');
   checkDraft();
   loadData();
   initDraftListeners();
@@ -1319,6 +1323,7 @@ function openCopy(id) {
 // SUBMIT / EDIT
 // ══════════════════════════════════════
 function switchTab(name) {
+  if (name === 'stats' && role !== 'admin') name = 'submit'; // 통계는 관리자만
   activeTab = name;
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
@@ -1637,6 +1642,7 @@ let chartStatus = null;
 let chartMonthly = null;
 
 function renderStats() {
+  if (role !== 'admin') return; // 통계는 관리자만
   // Year filter options
   const sel = document.getElementById('stats-year');
   if (sel) {
