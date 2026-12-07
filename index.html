@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SBS 아카데미 특강 캘린더</title>
+  <title>SBS아카데미컴퓨터AIX학원 특강 캘린더</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎓</text></svg>">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
@@ -492,7 +492,7 @@
   <div class="login-card">
     <div class="login-top">
       <div class="login-logo-wrap">🎓</div>
-      <div class="login-brand">SBS 아카데미컴퓨터아트학원 · 천안지점</div>
+      <div class="login-brand">SBS아카데미컴퓨터AIX학원 · 천안지점</div>
       <div class="login-title">특강 캘린더</div>
       <div class="login-sub">세미나 기획 · 신청 · 관리 시스템</div>
     </div>
@@ -520,7 +520,7 @@
     <div class="header-inner">
       <div class="header-brand">
         <div class="h-logo">🎓</div>
-        <div class="h-name">SBS 아카데미 <em>특강 캘린더</em></div>
+        <div class="h-name">SBS아카데미컴퓨터AIX학원 <em>특강 캘린더</em></div>
       </div>
       <div class="h-divider"></div>
       <nav class="h-nav">
@@ -852,7 +852,35 @@
 // ══════════════════════════════════════
 // CONFIG
 // ══════════════════════════════════════
-const PW_MAP = { '0000': 'teacher', 'cjsdks11!!': 'admin' };
+// 비밀번호는 원문 대신 해시만 둠 (페이지 소스에서 관리자 비밀번호가 보이지 않게)
+const PW_HASH_MAP = {
+  '0abbd7f38d88c30787ca770cb9661a0cc232957ce7f0f97979863587c91240d6': 'teacher',
+  'b61fcc40da4442f49abe78282b92f9ca09860816d71757e707895806db175dc4': 'admin',
+};
+async function pwHash(pw) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('sbs-seminar:' + pw));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 천안점 교육부 대시보드(cnedu.vercel.app) 탭에서 열면 주소 뒤 #sso=입장권 으로 자동 로그인.
+// 대시보드가 비밀키로 서명하고, 여기서는 공개키로 확인만 함.
+const SSO_PUBLIC_JWK = {"kty":"EC","crv":"P-256","x":"hgD0USq0dXWE60JYa94N7eL1-_zbbTw5zP6rnQsBJqY","y":"pN4FIqzUZDvSE0_sXRTLrDAkduxSGDL-TnJp8qnMy_0"};
+function b64urlBytes(s) {
+  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+  return Uint8Array.from(b, c => c.charCodeAt(0));
+}
+async function verifySso(token) {
+  try {
+    const [data, sig] = token.split('.');
+    if (!data || !sig) return null;
+    const key = await crypto.subtle.importKey('jwk', SSO_PUBLIC_JWK, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, b64urlBytes(sig), new TextEncoder().encode(data));
+    if (!ok) return null;
+    const p = JSON.parse(new TextDecoder().decode(b64urlBytes(data)));
+    if (p.aud !== 'seminar' || !(p.exp > Date.now()) || (p.role !== 'admin' && p.role !== 'teacher')) return null;
+    return p;
+  } catch { return null; }
+}
 
 firebase.initializeApp({
   apiKey: "AIzaSyBcrvuu9cMpCxdvsR_PqrktHWXK5e6dpFc",
@@ -877,6 +905,7 @@ const DRAFT_TTL = 86400000; // 24h
 // STATE
 // ══════════════════════════════════════
 let role      = null;
+let userName  = null; // 대시보드에서 들어온 사람 이름
 let seminars  = [];
 let cal       = null;
 let curFilter = 'all';
@@ -891,9 +920,10 @@ let loadSelectedId  = null;
 // ══════════════════════════════════════
 // AUTH
 // ══════════════════════════════════════
-function doLogin() {
+async function doLogin() {
   const pw = document.getElementById('pw-input').value.trim();
-  const r  = PW_MAP[pw];
+  const h  = await pwHash(pw);
+  const r  = PW_HASH_MAP[h];
   const errEl = document.getElementById('pw-err');
   if (!r) {
     errEl.textContent = '비밀번호가 올바르지 않습니다.';
@@ -907,13 +937,15 @@ function doLogin() {
   }
   errEl.textContent = '';
   role = r;
-  sessionStorage.setItem('semRole', r);
+  userName = null;
+  sessionStorage.setItem('semAuth', JSON.stringify({ type: 'pw', h }));
   showApp();
 }
 
 function doLogout() {
-  sessionStorage.removeItem('semRole');
+  sessionStorage.removeItem('semAuth');
   role = null;
+  userName = null;
   document.getElementById('app').style.display = 'none';
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('pw-input').value = '';
@@ -924,7 +956,7 @@ function showApp() {
   document.getElementById('login-screen').style.display = 'none';
   document.getElementById('app').style.display = 'flex';
   const chip = document.getElementById('role-chip');
-  chip.textContent = role === 'admin' ? '관리자' : '선생님';
+  chip.textContent = (userName ? userName + ' · ' : '') + (role === 'admin' ? '관리자' : '선생님');
   chip.className = `role-chip ${role}`;
   checkDraft();
   loadData();
@@ -934,9 +966,32 @@ function showApp() {
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => {
-  const saved = sessionStorage.getItem('semRole');
-  if (saved === 'teacher' || saved === 'admin') { role = saved; showApp(); }
+window.addEventListener('DOMContentLoaded', async () => {
+  // 1) 대시보드에서 넘어온 입장권
+  const m = location.hash.match(/^#sso=(.+)$/);
+  if (m) {
+    history.replaceState(null, '', location.pathname + location.search);
+    const p = await verifySso(m[1]);
+    if (p) {
+      role = p.role;
+      userName = p.name || null;
+      sessionStorage.setItem('semAuth', JSON.stringify({ type: 'sso', token: m[1] }));
+      showApp();
+      return;
+    }
+  }
+  // 2) 이 창에서 이미 들어와 있던 경우 (저장된 증빙을 다시 확인)
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('semAuth') || 'null');
+    if (saved?.type === 'pw' && PW_HASH_MAP[saved.h]) {
+      role = PW_HASH_MAP[saved.h];
+      showApp();
+    } else if (saved?.type === 'sso') {
+      const p = await verifySso(saved.token);
+      if (p) { role = p.role; userName = p.name || null; showApp(); }
+      else sessionStorage.removeItem('semAuth');
+    }
+  } catch { sessionStorage.removeItem('semAuth'); }
 });
 
 // ══════════════════════════════════════
